@@ -1,0 +1,226 @@
+---
+title: "Dynamic CAPM and Time-Varying Beta Estimation using State Space Models"
+author: "Alessandra Cosentino"
+date: "2026-12-06"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Introduction
+This project investigates the relationship between Pfizer stock returns
+and S&P 500 market returns over the period 1990–2003.
+
+The objective is to compare two approaches to modelling the relationship
+between stock and market returns:
+
+- A fixed-coefficient market model, in which alpha and beta are
+  assumed to be constant over time.
+- A time-varying CAPM based on a State Space Model, in which alpha
+  and beta evolve over time according to random walk processes.
+
+The analysis focuses on the temporal evolution of the model
+coefficients, with particular attention to changes in Pfizer's
+exposure to systematic market risk.
+
+# Data Preparation
+The dataset contains monthly returns for Pfizer stock and the
+S&P 500 index over the period 1990–2003.
+
+The `dlm` package is used to implement the Dynamic Linear Model
+and estimate its unknown parameters.
+
+```{r data-preparation, warning=FALSE}
+# Load the required library
+library(dlm)
+
+# Load the dataset
+dati = read.table("m-pfesp-ex9003.txt", header = FALSE)
+
+# Assign column names
+colnames(dati) <- c("Pfizer", "SP500")
+```
+
+# Fixed-Coefficient Market Model
+
+**Fit a fixed-coefficient market model to the Pfizer stock return.
+Write down the fitted model.**
+
+The market model is specified as follows:
+
+$$
+Pfizer_t = \alpha + \beta \cdot SP500_t + \varepsilon_t
+$$
+
+```{r fixed-model}
+# Fit the fixed-coefficient linear model
+fit_fixed <- lm(Pfizer ~ SP500, data = dati)
+summary(fit_fixed)
+```
+
+Using the estimated intercept and slope coefficients, the fitted
+model is given by:
+
+$$
+\widehat{Pfizer}_t = 0.012181 + 0.851257 \cdot SP500_t
+$$
+
+# Time-Varying CAPM
+
+**Fit a time-varying CAPM to the Pfizer stock return.**
+
+## Model Specification
+
+We assume that both $\alpha_t$ and $\beta_t$ evolve over time
+according to random walk processes.
+
+The variances of these innovations are the parameters to be estimated.
+
+```{r capm-model}
+# Create a function that builds the model from the parameters 'par'
+build_capm <- function(par) {
+  
+  # Use dlmModReg to create a dynamic regression model
+  # par[1] = log-variance of the observation error (V)
+  # par[2] = log-variance of the alpha innovation (W11)
+  # par[3] = log-variance of the beta innovation (W22)
+  
+  mod <- dlmModReg(dati$SP500)
+  V(mod) <- exp(par[1])
+  W(mod) <- diag(exp(par[2:3]))
+  return(mod)
+}
+```
+
+## Maximum Likelihood Estimation
+
+The unknown variance parameters are estimated using Maximum
+Likelihood Estimation (MLE).
+
+```{r mle-estimation, warning=FALSE}
+
+# Estimate the optimal parameters, starting from zero
+fit_mle <- dlmMLE(dati$Pfizer, parm = c(0, 0, 0), build = build_capm)
+
+# Check whether the optimisation converged (0 indicates success)
+fit_mle$convergence
+```
+
+The convergence value of 0 indicates successful optimisation.
+
+```{r innovation-sd}
+# Extract the estimated variances
+estimated_variances <- exp(fit_mle$par)
+
+# Calculate the standard deviations of the innovations
+std_devs <- sqrt(estimated_variances)
+
+cat("Alpha innovation SD:", std_devs[2], "\n")
+cat("Beta innovation SD:", std_devs[3], "\n")
+```
+
+The estimated standard deviations of the innovations are:
+
+- Alpha: 0.00001812
+- Beta: 0.06825
+
+The standard deviation of the alpha innovation is close to zero,
+indicating limited temporal variability in alpha.
+
+The standard deviation of the beta innovation is approximately
+0.06825, indicating greater temporal variability in beta.
+
+## Kalman Smoothing
+
+Kalman smoothing uses all observations over the period 1990–2003
+to estimate the latent states $\alpha_t$ and $\beta_t$ at each
+point in time.
+
+```{r kalman-smoothing}
+# Build the model using the estimated parameters
+mod_finale <- build_capm(fit_mle$par)
+
+# Apply Kalman smoothing
+smooth_results <- dlmSmooth(dati$Pfizer, mod_finale)
+
+# Extract the estimated time series of alpha and beta
+# Remove the first row, which represents the initial state
+alpha_t <- smooth_results$s[-1, 1]
+beta_t  <- smooth_results$s[-1, 2]
+```
+
+## Time Plots
+
+The estimated time-varying coefficients are plotted and compared
+with the coefficients obtained from the fixed-coefficient market
+model.
+
+```{r time-plots, fig.width=10, fig.height=6}
+# Set margins and graphical layout (2 rows, 1 column)
+par(mfrow=c(2,1), mar=c(4, 4, 3, 2))
+
+# Create monthly time series (1990-2003)
+alpha_ts <- ts(alpha_t, start=c(1990, 1), frequency=12)
+beta_ts  <- ts(beta_t, start=c(1990, 1), frequency=12)
+
+# Alpha time plot
+plot(alpha_ts, type='l', col="blue", lwd=1.5,
+     main="Time Evolution of Alpha",
+     ylab="Alpha_t", xlab="Time",
+     ylim=c(0.005, 0.020))
+
+abline(h=coef(fit_fixed)[1], col="red", lty=2, lwd=2)
+
+legend("topright",
+       legend=c("Smoothed Alpha", "Fixed Alpha"),
+       col=c("blue", "red"), lty=c(1, 2),
+       bty="n", cex=0.8)
+
+# Beta time plot
+plot(beta_ts, type='l', col="darkgreen", lwd=1.5,
+     main="Time Evolution of Beta",
+     ylab="Beta_t", xlab="Time")
+
+abline(h=coef(fit_fixed)[2], col="red", lty=2, lwd=2)
+
+legend("topright",
+       legend=c("Smoothed Beta", "Fixed Beta"),
+       col=c("darkgreen", "red"), lty=c(1, 2),
+       bty="n", cex=0.8)
+```
+
+## Results and Interpretation
+
+### Alpha
+
+The estimated alpha remains approximately constant throughout
+the period 1990–2003, consistently with the estimated standard
+deviation of its innovation, which is close to zero.
+
+### Beta
+
+Unlike alpha, beta exhibits substantial temporal variability.
+
+During the early 1990s, beta is greater than one, indicating
+that Pfizer stock returns are more sensitive to market movements.
+
+Beta gradually decreases over the period, reaching approximately
+0.5 in the final years, indicating lower exposure to systematic
+market risk.
+
+# Conclusion
+
+The time-varying CAPM captures changes in Pfizer's exposure
+to systematic market risk that cannot be represented by the
+fixed-coefficient market model.
+
+While alpha remains approximately constant, beta exhibits
+a decreasing pattern over the analysed period.
