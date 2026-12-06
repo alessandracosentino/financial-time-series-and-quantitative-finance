@@ -16,3 +16,8 @@ returns from 1962 to 2008.
 ## Tools
 
 R, rugarch, rmgarch, R Markdown.
+
+## Project Report
+
+- [Full Project Report (HTML)](https://alessandracosentino.github.io/financial-time-series-and-quantitative-finance/04-multivariate-volatility/multivariate_volatility.html)
+- [R Markdown Source Code](multivariate_volatility.Rmd)
