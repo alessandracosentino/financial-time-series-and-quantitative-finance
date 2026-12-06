@@ -1,0 +1,240 @@
+---
+title: "Multivariate Volatility Modelling using EWMA and iGARCH"
+author: "Alessandra Cosentino"
+date: "2026-01-06"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Introduction
+
+This analysis focuses on multivariate volatility modelling using
+the Exponentially Weighted Moving Average (EWMA) approach.
+
+The objective is to estimate a common decay parameter (lambda)
+using individual iGARCH(1,1) models and construct a time-varying
+covariance matrix for three financial return series: IBM, HPQ
+and the S&P 500 index.
+
+The estimated covariance matrices are then used to obtain
+and analyse the volatility series of the three financial assets.
+
+# Data Preparation
+
+The dataset contains monthly returns for IBM, HPQ and the S&P 500
+index over the period 1962–2008.
+
+The simple returns are transformed into percentage log returns.
+The resulting series are then centred by subtracting their
+sample means.
+
+```{r data-preparation, warning=FALSE, message=FALSE}
+# Load the required libraries
+library(rmgarch)
+library(rugarch)
+
+# Load the dataset
+dati = read.table("m-ibmhpqsp6208.txt", header = TRUE)
+
+# Select the return columns
+returns <- dati[, c("IBM", "HPQ", "SP")]
+
+# Transform into log returns in percentages
+R <- 100 * log(1 + as.matrix(returns))
+
+# Centre the return series
+R <- scale(R, center = TRUE, scale = FALSE)
+
+# Number of observations and financial series
+Tobs <- nrow(R)
+k <- ncol(R)
+```
+
+# iGARCH Model Specification and Estimation
+
+The EWMA model is a special case of the iGARCH(1,1) model
+with no intercept in the variance equation.
+
+The conditional variance is specified as follows:
+
+$$
+\sigma_t^2 = \alpha_1 R_{t-1}^2 + \beta_1 \sigma_{t-1}^2
+$$
+
+subject to the constraint:
+
+$$
+\alpha_1 + \beta_1 = 1
+$$
+
+Since the return series have already been centred, the mean
+is excluded from the model specification.
+
+```{r igarch-model}
+# Specify the iGARCH(1,1) model
+uspec <- ugarchspec(
+  variance.model = list(model = "iGARCH", garchOrder = c(1, 1)),
+  mean.model = list(armaOrder = c(0, 0), include.mean = FALSE),
+  fixed.pars = list(omega = 0)
+)
+
+# Replicate the model specification for the three series
+# (IBM, HPQ and S&P 500)
+mspec <- multispec(replicate(k, uspec))
+
+# Fit the model to each return series
+mfit <- multifit(mspec, data = R)
+print(mfit)
+```
+
+# Estimation of the Common Decay Parameter
+
+In the iGARCH(1,1) model with no intercept in the variance
+equation, the coefficient $\beta_1$ corresponds to the
+EWMA decay parameter $\lambda$.
+
+A common decay parameter is obtained by averaging the
+three individual estimates.
+
+```{r lambda-estimation}
+# Extract the estimated coefficients for each series
+coef_list <- lapply(mfit@fit, coef)
+
+# Extract beta1, corresponding to the EWMA decay parameter
+lambda_vec <- sapply(coef_list, function(cf) as.numeric(cf["beta1"]))
+names(lambda_vec) <- colnames(R)
+
+# Individual lambda estimates
+lambda_vec
+
+# Calculate a common lambda as the mean of the individual estimates
+lambda_hat <- mean(lambda_vec, na.rm = TRUE)
+lambda_hat
+```
+
+The common decay parameter is:
+
+$$
+\hat{\lambda} = 0.9285753
+$$
+
+This implies that approximately 92.86% of the weight is
+assigned to the previous conditional covariance matrix,
+while 7.14% is assigned to the most recent return information.
+
+# Multivariate EWMA Covariance Matrix
+
+The estimated common decay parameter is used to construct
+the time-varying covariance matrix through the multivariate
+EWMA recursion:
+
+$$
+\Sigma_t = \hat{\lambda}\Sigma_{t-1} +
+(1-\hat{\lambda})R_{t-1}R_{t-1}^{\top}
+$$
+
+where:
+
+- $\Sigma_t$ is the conditional covariance matrix at time $t$.
+- $\hat{\lambda}$ is the common decay parameter.
+- $R_{t-1}$ is the vector of centred returns at time $t-1$.
+
+The covariance matrix is initialised using the sample
+covariance matrix of the return series.
+
+```{r ewma-covariance}
+# Multivariate EWMA recursion for the covariance matrix (3x3)
+Sigma <- array(NA_real_, dim = c(k, k, Tobs))
+
+# Initialise the covariance matrix
+Sigma[, , 1] <- cov(R)
+
+for (t in 2:Tobs) {
+  rt1 <- matrix(R[t-1, ], ncol = 1)
+  Sigma[, , t] <- lambda_hat * Sigma[, , t-1] + 
+    (1 - lambda_hat) * (rt1 %*% t(rt1))
+}
+```
+
+# Volatility Extraction
+
+The conditional volatilities are obtained by taking the square
+root of the diagonal elements of the conditional covariance
+matrix at each time point:
+
+$$
+\sigma_{i,t} = \sqrt{\Sigma_{ii,t}}
+$$
+
+where $\Sigma_{ii,t}$ represents the conditional variance
+of the $i$-th return series at time $t$.
+
+```{r volatility-extraction}
+# Initialise the volatility matrix
+vol <- matrix(NA_real_, nrow = Tobs, ncol = k)
+
+# Extract the square root of the diagonal elements
+# of the covariance matrix at each time point
+for (t in 1:Tobs) vol[t, ] <- sqrt(diag(Sigma[, , t]))
+
+# Assign column names
+colnames(vol) <- colnames(R)
+```
+
+# Time Plots
+
+The estimated conditional volatilities are plotted over time
+to analyse and compare the volatility dynamics of the three
+financial return series.
+
+```{r time-plots, fig.width=10, fig.height=8}
+# Create the monthly time axis
+time_axis <- seq(from = 1962, by = 1/12, length.out = Tobs)
+
+# Set the graphical layout (3 rows, 1 column)
+par(mfrow = c(3,1), mar = c(3,4,2,1))
+
+# IBM volatility
+plot(time_axis, vol[, "IBM"], type="l", col="blue",
+     main="EWMA Multivariate Volatility - IBM",
+     ylab="sigma (%)", xlab="")
+
+# HPQ volatility
+plot(time_axis, vol[, "HPQ"], type="l", col="red",
+     main="EWMA Multivariate Volatility - HPQ",
+     ylab="sigma (%)", xlab="")
+
+# S&P 500 volatility
+plot(time_axis, vol[, "SP"], type="l", col="black",
+     main="EWMA Multivariate Volatility - S&P 500",
+     ylab="sigma (%)", xlab="")
+
+# Restore the default graphical layout
+par(mfrow = c(1,1))
+```
+
+# Results and Interpretation
+
+The estimated common decay parameter is approximately 0.93,
+indicating that past covariance estimates receive a relatively
+high weight in the EWMA recursion.
+
+The volatility plots show that IBM and HPQ generally exhibit
+higher volatility than the S&P 500 index.
+
+All three series exhibit volatility clustering, with periods
+of high volatility followed by periods of high volatility
+and periods of low volatility followed by periods of low
+volatility.
+
+The multivariate EWMA model captures the time-varying
+volatility dynamics of the three financial return series
+through a common decay parameter.
