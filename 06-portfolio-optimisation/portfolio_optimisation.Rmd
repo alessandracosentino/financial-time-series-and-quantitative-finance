@@ -1,0 +1,471 @@
+---
+title: "Mean-Variance Portfolio Optimisation and Risk-Free Asset Allocation"
+author: "Alessandra Cosentino"
+date: "2026-01-06"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Introduction
+
+This analysis focuses on mean-variance portfolio optimisation
+using the Markowitz framework and quadratic programming.
+
+The objective is to construct optimal portfolios consisting
+of six stocks (GM, F, CAT, UTX, MRK and IBM), subject to
+individual portfolio weight constraints.
+
+The analysis is divided into two parts. The first focuses on
+the construction of the efficient frontier and the identification
+of the minimum variance portfolio and the tangency portfolio.
+
+The second extends the analysis by introducing a risk-free asset
+and determining the capital allocation required to achieve
+a target expected daily return of 0.07%.
+
+# Data Preparation and Exploratory Analysis
+
+The dataset contains historical stock prices for six companies:
+GM, F, CAT, UTX, MRK and IBM.
+
+Daily simple returns are calculated and expressed as percentages:
+
+$$
+R_{i,t} = 100 \left(\frac{P_{i,t}}{P_{i,t-1}} - 1\right)
+$$
+
+where $P_{i,t}$ represents the price of stock $i$ at time $t$.
+
+```{r data-preparation, warning=FALSE, message=FALSE}
+# Load the required library
+library(quadprog)
+
+# Load the dataset
+dat = read.csv("Stock_Bond.csv", header = TRUE)
+
+# Select the six stock price series
+prices = cbind(dat$GM_AC, dat$F_AC, dat$CAT_AC, dat$UTX_AC,
+               dat$MRK_AC, dat$IBM_AC)
+
+# Calculate daily percentage returns
+n = dim(prices)[1]
+returns = 100 * (prices[2:n, ] / prices[1:(n-1), ] - 1)
+
+# Assign stock names
+colnames(returns) = c("GM", "F", "CAT", "UTX", "MRK", "IBM")
+```
+
+A scatterplot matrix is used to explore the pairwise relationships
+between the stock returns.
+
+```{r scatterplot-matrix, fig.width=10, fig.height=8}
+# Scatterplot matrix of daily returns
+pairs(returns)
+```
+
+The scatterplot matrix shows predominantly positive associations
+between stock returns, with varying degrees of dependence.
+
+The sample mean vector, covariance matrix and individual standard
+deviations are then calculated as inputs for the mean-variance
+portfolio optimisation.
+
+```{r descriptive-statistics}
+# Mean return vector
+mean_vect = colMeans(returns)
+
+# Covariance matrix
+cov_mat = cov(returns)
+
+# Individual standard deviations
+sd_vect = sqrt(diag(cov_mat))
+
+# Number of risky assets
+n_assets = 6
+```
+
+# Portfolio Optimisation Framework
+
+The mean-variance optimisation framework aims to minimise
+portfolio variance for a given target expected return.
+
+The optimisation problem is formulated as follows:
+
+$$
+\min_{\mathbf{w}} \quad \mathbf{w}^{\top}\Sigma\mathbf{w}
+$$
+
+subject to:
+
+$$
+\mathbf{w}^{\top}\mathbf{1} = 1
+$$
+
+$$
+\mathbf{w}^{\top}\boldsymbol{\mu} = \mu_P
+$$
+
+$$
+-0.1 \leq w_i \leq 0.5, \qquad i=1,\ldots,6
+$$
+
+where:
+
+- $\mathbf{w}$ is the vector of portfolio weights.
+- $\Sigma$ is the covariance matrix of stock returns.
+- $\boldsymbol{\mu}$ is the vector of mean stock returns.
+- $\mu_P$ is the target expected portfolio return.
+
+The individual weight constraints allow short selling up to
+10% and limit the allocation to each stock to a maximum of 50%.
+
+## Risk-Free Rate
+
+The annual risk-free rate is assumed to be 3% and is converted
+into a daily percentage rate by dividing by 365, as specified
+in the exercise.
+
+```{r risk-free-rate}
+# Daily risk-free rate expressed as a percentage
+mufree = 100 * 0.03 / 365
+```
+
+## Portfolio Weight Constraints
+
+The constraints are expressed in matrix form to solve the
+quadratic programming problem using the quadprog package.
+
+```{r portfolio-constraints}
+# Equality constraints: sum of weights and target expected return
+A_eq = cbind(rep(1, n_assets), mean_vect)
+
+# Lower bound: w >= -0.1
+A_lower = diag(n_assets)
+
+# Upper bound: w <= 0.5, expressed as -w >= -0.5
+A_upper = -diag(n_assets)
+
+# Combine the equality and inequality constraints
+Amat = cbind(A_eq, A_lower, A_upper)
+```
+
+# Portfolio Optimisation via Quadratic Programming
+
+A grid of 300 target expected returns is defined between
+the minimum and maximum individual mean stock returns.
+
+For each target return, quadratic programming is used to
+minimise portfolio variance subject to the previously
+defined equality and inequality constraints.
+
+The resulting portfolio standard deviations and optimal
+weights are stored for the construction of the efficient
+frontier.
+
+```{r portfolio-optimisation}
+# Define the grid of target expected returns
+muP = seq(min(mean_vect), max(mean_vect), length = 300)
+
+# Initialise the vector of portfolio standard deviations
+sdP = muP
+
+# Initialise the matrix of optimal portfolio weights
+weights = matrix(0, nrow = 300, ncol = n_assets)
+
+# Find the optimal portfolio for each target expected return
+for (i in 1:length(muP))
+{
+  # Update the constraints with the current target return
+  bvec = c(1, muP[i], rep(-0.1, n_assets), rep(-0.5, n_assets))
+
+  # Solve the quadratic programming problem
+  result = solve.QP(
+    Dmat = 2 * cov_mat,
+    dvec = rep(0, n_assets),
+    Amat = Amat,
+    bvec = bvec,
+    meq = 2
+  )
+
+  # Store the portfolio standard deviation
+  sdP[i] = sqrt(result$value)
+
+  # Store the optimal portfolio weights
+  weights[i, ] = result$solution
+}
+```
+
+# Minimum Variance Portfolio and Tangency Portfolio
+
+## Minimum Variance Portfolio
+
+The Minimum Variance Portfolio (MVP) is identified as the
+portfolio with the lowest standard deviation among the
+portfolios obtained through quadratic programming.
+
+```{r minimum-variance-portfolio}
+# Identify the minimum variance portfolio
+ind_min_var = (sdP == min(sdP))
+```
+
+## Tangency Portfolio
+
+The Tangency Portfolio is identified by maximising the
+Sharpe Ratio, which measures the expected excess return
+per unit of risk:
+
+$$
+SR_P = \frac{\mu_P - r_f}{\sigma_P}
+$$
+
+where:
+
+- $\mu_P$ is the expected portfolio return.
+- $r_f$ is the risk-free rate.
+- $\sigma_P$ is the portfolio standard deviation.
+
+```{r tangency-portfolio}
+# Calculate the Sharpe Ratio for each portfolio
+sharpe = (muP - mufree) / sdP
+
+# Identify the portfolio with the maximum Sharpe Ratio
+ind_tangency = (sharpe == max(sharpe))
+```
+
+Both the Minimum Variance Portfolio and the Tangency Portfolio
+are identified within the grid of 300 target expected returns.
+
+## Efficient Frontier
+
+The efficient branch of the computed minimum-variance frontier
+consists of portfolios with an expected return greater than
+or equal to that of the Minimum Variance Portfolio.
+
+```{r efficient-frontier}
+# Identify the efficient branch of the frontier
+ind_efficient = (muP >= muP[ind_min_var])
+```
+
+# Efficient Frontier and Capital Allocation Line – Visualisation
+
+The efficient frontier is plotted in the risk-return space,
+together with the Minimum Variance Portfolio, the Tangency
+Portfolio, the risk-free asset and the six individual stocks.
+
+The Capital Allocation Line (CAL) represents combinations
+of the risk-free asset and the Tangency Portfolio.
+
+Its slope corresponds to the Sharpe Ratio of the Tangency
+Portfolio:
+
+$$
+CAL: \quad \mu_P = r_f +
+\frac{\mu_T-r_f}{\sigma_T}\sigma_P
+$$
+
+where $\mu_T$ and $\sigma_T$ are the expected return and
+standard deviation of the Tangency Portfolio, respectively.
+
+```{r frontier-visualisation, fig.width=10, fig.height=7}
+# Plot the minimum-variance frontier
+plot(sdP, muP, type = "l", lty = 3, col = "gray",
+     xlim = c(0, max(sd_vect) * 1.1),
+     ylim = c(0, max(muP) * 1.1),
+     xlab = "Daily Risk (Standard Deviation %)",
+     ylab = "Expected Daily Return (%)",
+     main = "Mean-Variance Portfolio Optimisation")
+
+# Risk-free asset
+points(0, mufree, cex = 2, pch = 19, col = "darkgreen")
+text(0, mufree, " Risk-Free", pos = 4, cex = 0.8)
+
+# Plot the efficient frontier
+lines(sdP[ind_efficient], muP[ind_efficient],
+      lwd = 3, col = "red")
+
+# Minimum Variance Portfolio
+points(sdP[ind_min_var], muP[ind_min_var],
+       cex = 2, pch = 18, col = "black")
+text(sdP[ind_min_var], muP[ind_min_var],
+     " MVP", pos = 2, cex = 0.8)
+
+# Tangency Portfolio
+points(sdP[ind_tangency], muP[ind_tangency],
+       cex = 2, pch = 8, col = "blue")
+text(sdP[ind_tangency], muP[ind_tangency],
+     " Tangency Portfolio", pos = 4, cex = 0.8, col = "blue")
+
+# Capital Allocation Line
+slope_tangency = (muP[ind_tangency] - mufree) / sdP[ind_tangency]
+abline(a = mufree, b = slope_tangency,
+       lwd = 2, col = "blue", lty = 2)
+
+# Plot the six individual stocks for comparison
+stock_names = c("GM", "F", "CAT", "UTX", "MRK", "IBM")
+points(sd_vect, mean_vect, pch = 20, col = "darkred")
+text(sd_vect, mean_vect, labels = stock_names,
+     pos = 3, cex = 0.7)
+```
+
+The dashed blue line illustrates the Capital Allocation Line.
+However, its entire extension is not necessarily feasible
+under the individual stock weight constraints.
+
+# Risk-Free Asset Allocation
+
+The second part of the analysis aims to determine the capital
+allocation between the risk-free asset and the Tangency
+Portfolio required to achieve a target expected daily return
+of 0.07%.
+
+The expected return of the combined portfolio is given by:
+
+$$
+\mu_P = (1-\omega)r_f + \omega\mu_T
+$$
+
+Solving for $\omega$:
+
+$$
+\omega = \frac{\mu_P-r_f}{\mu_T-r_f}
+$$
+
+where:
+
+- $\omega$ is the proportion invested in the Tangency Portfolio.
+- $1-\omega$ is the proportion invested in the risk-free asset.
+- $\mu_P$ is the target expected daily return.
+- $\mu_T$ is the expected return of the Tangency Portfolio.
+- $r_f$ is the daily risk-free rate.
+
+## Capital Allocation
+
+```{r capital-allocation}
+# Target expected daily return
+muP_target = 0.07
+
+# Retrieve the expected return and weights of the Tangency Portfolio
+mu_T = muP[ind_tangency]
+weights_T = weights[ind_tangency, ]
+
+# Calculate the proportion invested in the Tangency Portfolio
+omega = (muP_target - mufree) / (mu_T - mufree)
+print(omega)
+
+# Calculate the final capital allocation
+weight_risk_free = 1 - omega
+final_weights_stocks = omega * weights_T
+```
+
+## Final Portfolio Weights
+
+The final allocation to each individual stock is obtained
+by multiplying its weight in the Tangency Portfolio by
+the proportion of capital invested in that portfolio:
+
+$$
+w_i^{final} = \omega w_{i,T}
+$$
+
+```{r final-portfolio-weights}
+# Display the capital allocation
+cat("Allocation for a target expected daily return of 0.07%:\n")
+cat("Risk-free asset:", round(weight_risk_free * 100, 2), "%\n")
+cat("Tangency Portfolio:", round(omega * 100, 2), "%\n\n")
+
+# Display the final weights of the individual stocks
+cat("Final individual stock weights:\n")
+names(final_weights_stocks) = c("GM", "F", "CAT", "UTX", "MRK", "IBM")
+print(round(final_weights_stocks * 100, 2))
+```
+
+# Results and Interpretation
+
+## Efficient Frontier and Optimal Portfolios
+
+The efficient frontier (solid red line) represents the set
+of optimal risky-asset portfolios that satisfy the imposed
+weight constraints and provide an expected return greater
+than or equal to that of the Minimum Variance Portfolio.
+
+The Minimum Variance Portfolio (black diamond) corresponds
+to the leftmost point of the computed frontier, representing
+the portfolio with the lowest standard deviation.
+
+The Tangency Portfolio (blue asterisk) corresponds to the
+point at which the Capital Allocation Line is approximately
+tangent to the efficient frontier. Among the portfolios
+considered, it maximises the Sharpe Ratio, providing the
+highest expected excess return per unit of risk.
+
+## Individual Stock Risk-Return Profiles
+
+The individual stocks exhibit less favourable risk-return
+profiles than the corresponding diversified portfolios
+on the efficient frontier.
+
+CAT, UTX and MRK exhibit relatively favourable risk-return
+profiles and receive the largest positive allocations in
+the final portfolio.
+
+Conversely, GM and F are characterised by relatively low
+expected returns and high levels of risk.
+
+The comparison highlights the benefits of diversification
+and the importance of accounting for both individual asset
+characteristics and the covariance structure of returns.
+
+## Capital Allocation Results
+
+To achieve a target expected daily return of 0.07%, the
+optimal combination of the selected Tangency Portfolio
+and the risk-free asset is:
+
+| Investment | Capital Allocation |
+|:-----------|-------------------:|
+| Risk-free asset | 5.18% |
+| Tangency Portfolio | 94.82% |
+
+The resulting allocation across the six individual stocks is:
+
+| Stock | Final Portfolio Weight |
+|:------|-----------------------:|
+| GM    | -8.64% |
+| F     | -0.28% |
+| CAT   | 31.79% |
+| UTX   | 36.38% |
+| MRK   | 30.29% |
+| IBM   | 5.27% |
+
+Minor discrepancies in the sum of the reported weights
+are due to rounding.
+
+## Short Selling and Portfolio Constraints
+
+The negative weights assigned to GM and F indicate short
+positions in these stocks.
+
+These positions reflect the optimisation of the overall
+portfolio risk-return trade-off, taking into account both
+expected returns and the covariance structure of the assets.
+
+CAT, UTX and MRK receive the largest positive allocations,
+while IBM receives a smaller positive weight.
+
+The resulting allocation satisfies all the imposed individual
+stock weight constraints. No stock has a weight below -10%
+or above 50%.
+
+Overall, the analysis demonstrates how mean-variance
+optimisation, diversification and the inclusion of a
+risk-free asset can be combined to construct a portfolio
+that achieves a specified target expected return under
+allocation constraints.
