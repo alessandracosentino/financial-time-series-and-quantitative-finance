@@ -11,3 +11,9 @@ using fixed-coefficient and time-varying market models in R.
 - Maximum Likelihood Estimation
 - Kalman Smoothing
 - Systematic Market Risk Analysis
+
+## Project Report
+
+- [Full Project Report (HTML)](https://alessandracosentino.github.io/financial-time-series-and-quantitative-finance/05-state-space-models-and-capm/dynamic_capm.html)
+- [R Markdown Source Code](dynamic_capm.Rmd)
+
